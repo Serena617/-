@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customBaseUrl: 'https://api.deepseek.com',
   customModel: 'deepseek-chat',
   customApiKey: '',
-  githubRepo: '',
+  githubRepo: 'Serena617/-',
   useGhMirror: true,
 };
 
