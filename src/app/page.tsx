@@ -5,13 +5,21 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   BookPlus,
+  CalendarClock,
+  ChevronLeft,
   ChevronRight,
   MoreHorizontal,
   Plus,
-  Settings2,
+  Settings,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
+import {
+  formatMonthLabel,
+  MonthlyBillingModal,
+  shiftMonthKey,
+} from '@/components/MonthlyBillingModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import {
   formatMoney,
@@ -22,19 +30,33 @@ import {
   SUBJECT_OPTIONS,
 } from '@/lib/format';
 import {
+  formatScheduleSummary,
+  getNextClassInfo,
+  WEEKDAY_OPTIONS,
+} from '@/lib/schedule';
+import {
   createStudentsForSubjects,
   deleteStudent,
+  getLessonLogs,
   getSettings,
   getStudents,
 } from '@/lib/storage';
-import { AppSettings, Student } from '@/types';
+import { AppSettings, LessonLog, Student, WeeklyScheduleSlot } from '@/types';
+
+function getCurrentMonthKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
 
 export default function HomePage() {
   const router = useRouter();
   const [students, setStudents] = useState<Student[]>([]);
+  const [logs, setLogs] = useState<LessonLog[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [mounted, setMounted] = useState(false);
 
+  const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey);
+  const [showBillingModal, setShowBillingModal] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [existingSubjectsForName, setExistingSubjectsForName] = useState<string[]>([]);
@@ -46,6 +68,8 @@ export default function HomePage() {
     customSubject: '',
     hourlyRate: '120',
     defaultLessonHours: '2',
+    scheduleWeekday: 0, // 0 表示暂不设置
+    scheduleTime: '19:00',
     initialNote: '',
   });
   const [formError, setFormError] = useState('');
@@ -55,7 +79,6 @@ export default function HomePage() {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [toast, setToast] = useState('');
 
-  // 触摸长按计时器与防误触引用
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const longPressTriggeredRef = useRef(false);
@@ -67,6 +90,7 @@ export default function HomePage() {
 
   const refreshData = useCallback(() => {
     setStudents(getStudents());
+    setLogs(getLessonLogs());
     setSettings(getSettings());
   }, []);
 
@@ -75,16 +99,33 @@ export default function HomePage() {
     setMounted(true);
   }, [refreshData]);
 
-  const totalHoursAll = roundDecimal(
-    students.reduce((acc, s) => acc + (s.total_hours || 0), 0),
+  // ==================== 月度收入与待结算统计 ====================
+  const monthLogs = logs.filter((l) => (l.lesson_date || '').startsWith(selectedMonth));
+  const monthHours = roundDecimal(
+    monthLogs.reduce((acc, l) => acc + (l.lesson_hours || 0), 0),
     2
   );
-  const totalFeeAll = roundDecimal(
-    students.reduce((acc, s) => acc + (s.total_fee || 0), 0),
+  const monthIncome = roundDecimal(
+    monthLogs.reduce((acc, l) => acc + (l.lesson_fee || 0), 0),
     2
   );
+  const monthPaid = roundDecimal(
+    monthLogs
+      .filter((l) => l.payment_status === 'paid')
+      .reduce((acc, l) => acc + (l.lesson_fee || 0), 0),
+    2
+  );
+  const monthUnpaid = roundDecimal(Math.max(0, monthIncome - monthPaid), 2);
 
-  // 统计同名学生的科目数量，方便标识“多科辅导”
+  // 按学生汇总待结算金额
+  const unpaidByStudent = logs.reduce<Record<string, number>>((acc, l) => {
+    if (l.payment_status !== 'paid') {
+      acc[l.student_id] = roundDecimal((acc[l.student_id] || 0) + (l.lesson_fee || 0), 2);
+    }
+    return acc;
+  }, {});
+
+  // 统计同名学生的科目数量
   const nameCountMap = students.reduce<Record<string, number>>((acc, s) => {
     const key = s.name.trim();
     acc[key] = (acc[key] || 0) + 1;
@@ -96,10 +137,30 @@ export default function HomePage() {
     const consolidatingCount = s.knowledge_nodes.filter((n) => n.status === 'consolidating').length;
     const masteredCount = s.knowledge_nodes.filter((n) => n.status === 'mastered').length;
     const siblingCount = nameCountMap[s.name.trim()] || 1;
-    return { ...s, weakCount, consolidatingCount, masteredCount, siblingCount };
+    const nextClass = getNextClassInfo(s.weekly_schedule);
+    const scheduleSummary = formatScheduleSummary(s.weekly_schedule);
+    const unpaidFee = unpaidByStudent[s._id] || 0;
+    return {
+      ...s,
+      weakCount,
+      consolidatingCount,
+      masteredCount,
+      siblingCount,
+      nextClass,
+      scheduleSummary,
+      unpaidFee,
+    };
   });
 
-  const prepReminders = [...enriched].sort((a, b) => b.weakCount - a.weakCount).slice(0, 2);
+  // 近期备课提示：优先按“今天/明天/最近上课时间”置顶排序，再按薄弱点数排序
+  const prepReminders = [...enriched]
+    .sort((a, b) => {
+      if (a.nextClass.minutesUntil !== b.nextClass.minutesUntil) {
+        return a.nextClass.minutesUntil - b.nextClass.minutesUntil;
+      }
+      return b.weakCount - a.weakCount;
+    })
+    .slice(0, 3);
 
   // ==================== 长按手势处理 ====================
   const clearLongPressTimer = () => {
@@ -116,7 +177,7 @@ export default function HomePage() {
       try {
         navigator.vibrate(35);
       } catch {
-        // 忽略部分设备震动权限限制
+        // ignore
       }
     }
   };
@@ -127,7 +188,6 @@ export default function HomePage() {
     longPressTriggeredRef.current = false;
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
     clearLongPressTimer();
-
     longPressTimerRef.current = setTimeout(() => {
       longPressTriggeredRef.current = true;
       openActionSheet(stu);
@@ -137,9 +197,10 @@ export default function HomePage() {
   const handleCardTouchMove = (e: React.TouchEvent) => {
     const touch = e.touches[0];
     if (!touch) return;
-    const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
-    const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
-    if (dx > 10 || dy > 10) {
+    if (
+      Math.abs(touch.clientX - touchStartPosRef.current.x) > 10 ||
+      Math.abs(touch.clientY - touchStartPosRef.current.y) > 10
+    ) {
       clearLongPressTimer();
     }
   };
@@ -156,7 +217,7 @@ export default function HomePage() {
     router.push(`/student/?id=${encodeURIComponent(studentId)}`);
   };
 
-  // ==================== 新建学生 / 为已有学生加建新科目 ====================
+  // ==================== 新建学生 / 新增科目 ====================
   const openBlankCreateModal = () => {
     setExistingSubjectsForName([]);
     setForm({
@@ -166,6 +227,8 @@ export default function HomePage() {
       customSubject: '',
       hourlyRate: '120',
       defaultLessonHours: '2',
+      scheduleWeekday: 0,
+      scheduleTime: '19:00',
       initialNote: '',
     });
     setFormError('');
@@ -189,6 +252,8 @@ export default function HomePage() {
       customSubject: '',
       hourlyRate: String(baseStudent.hourly_rate || 120),
       defaultLessonHours: String(baseStudent.default_lesson_hours || 2),
+      scheduleWeekday: 0,
+      scheduleTime: '19:00',
       initialNote: '',
     });
     setFormError('');
@@ -198,10 +263,12 @@ export default function HomePage() {
   const toggleSubjectInForm = (subject: string) => {
     setForm((prev) => {
       const exists = prev.subjects.includes(subject);
-      const next = exists
-        ? prev.subjects.filter((s) => s !== subject)
-        : [...prev.subjects, subject];
-      return { ...prev, subjects: next };
+      return {
+        ...prev,
+        subjects: exists
+          ? prev.subjects.filter((s) => s !== subject)
+          : [...prev.subjects, subject],
+      };
     });
   };
 
@@ -228,16 +295,18 @@ export default function HomePage() {
 
     const finalSubjects = Array.from(
       new Set(
-        [...form.subjects, form.customSubject.trim()]
-          .map((s) => s.trim())
-          .filter(Boolean)
+        [...form.subjects, form.customSubject.trim()].map((s) => s.trim()).filter(Boolean)
       )
     );
-
     if (finalSubjects.length === 0) {
       setFormError('请至少选择或输入 1 个辅导学科');
       return;
     }
+
+    const initialSchedule: WeeklyScheduleSlot[] =
+      form.scheduleWeekday >= 1 && form.scheduleWeekday <= 7
+        ? [{ weekday: form.scheduleWeekday, time: form.scheduleTime || '19:00' }]
+        : [];
 
     const createdList = createStudentsForSubjects({
       name: form.name.trim(),
@@ -245,6 +314,7 @@ export default function HomePage() {
       subjects: finalSubjects,
       hourly_rate: Math.max(0, Number(form.hourlyRate) || 0),
       default_lesson_hours: Math.max(0.5, Number(form.defaultLessonHours) || 2),
+      weekly_schedule: initialSchedule,
       initial_note: form.initialNote.trim(),
     });
 
@@ -259,7 +329,6 @@ export default function HomePage() {
     }
   };
 
-  // ==================== 删除档案处理 ====================
   const handleConfirmDelete = () => {
     if (!actionStudent) return;
     const label = `${actionStudent.name} · ${actionStudent.subject}`;
@@ -275,40 +344,113 @@ export default function HomePage() {
   }
 
   return (
-    <div className="relative min-h-screen px-4 pb-32 pt-5">
-      <header className="mb-4 flex items-start justify-between gap-2">
+    <div className="relative min-h-screen px-4 pb-32 pt-4">
+      {/* 顶部标题栏 + 清晰醒目的「设置」按钮 */}
+      <header className="mb-3.5 flex items-center justify-between gap-2">
         <div>
-          <h1 className="text-[20px] font-bold tracking-tight text-[#1F2937]">
-            我的 1对1 学情档案
-          </h1>
-          <p className="mt-1 text-xs text-[#5B6472]">
-            共 {students.length} 份科目档案 · 累计 {totalHoursAll} 课时 · ¥
-            {formatMoney(totalFeeAll)}
-          </p>
+          <h1 className="text-[20px] font-bold tracking-tight text-[#1F2937]">学情档案</h1>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[#5B6472]">
+            <span>{students.length} 份档案</span>
+            <span>·</span>
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                settings?.aiMode === 'real' ? 'text-[#2B7A54]' : 'text-[#3B5BDB]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  settings?.aiMode === 'real' ? 'bg-[#2B7A54]' : 'bg-[#3B5BDB]'
+                }`}
+              />
+              {settings?.aiMode === 'real' ? '真实 AI 已开启' : 'Mock 演示模式'}
+            </span>
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => setShowSettings(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#EDF2FF] px-3 py-1.5 text-xs font-medium text-[#3B5BDB]"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#DCE2EC] bg-white px-3 text-xs font-semibold text-[#1F2937] shadow-sm active:scale-95"
         >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              settings?.aiMode === 'real' ? 'bg-[#2B7A54]' : 'bg-[#3B5BDB]'
-            }`}
-          />
-          <span>{settings?.aiMode === 'real' ? '真实 AI' : 'Mock 演示'}</span>
-          <Settings2 className="h-3.5 w-3.5" />
+          <Settings className="h-4 w-4 text-[#3B5BDB]" />
+          <span>设置</span>
         </button>
       </header>
 
+      {/* ==================== 月度收入与结账账单看板 ==================== */}
+      <section className="card-surface mb-4 border-[#DCE4FA] bg-gradient-to-br from-[#FFFFFF] to-[#F7F9FF]">
+        <div className="mb-2.5 flex items-center justify-between">
+          <div className="flex items-center gap-1">
+            <Wallet className="h-3.5 w-3.5 text-[#3B5BDB]" />
+            <button
+              type="button"
+              onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}
+              className="rounded p-0.5 text-[#5B6472] hover:bg-[#EDF2FF]"
+              aria-label="上个月"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="text-xs font-bold text-[#1F2937]">
+              {formatMonthLabel(selectedMonth)} 收入看板
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedMonth((m) => shiftMonthKey(m, 1))}
+              className="rounded p-0.5 text-[#5B6472] hover:bg-[#EDF2FF]"
+              aria-label="下个月"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowBillingModal(true)}
+            className="inline-flex items-center gap-0.5 rounded-full bg-[#EDF2FF] px-2.5 py-1 text-[11px] font-semibold text-[#3B5BDB]"
+          >
+            结账明细 <ChevronRight className="h-3 w-3" />
+          </button>
+        </div>
+
+        <div
+          onClick={() => setShowBillingModal(true)}
+          className="grid cursor-pointer grid-cols-3 divide-x divide-[#EAEEF3] rounded-xl bg-white/90 py-2.5 text-center ring-1 ring-[#EAEEF3]"
+        >
+          <div>
+            <div className="text-[15px] font-bold text-[#1F2937]">{monthHours}</div>
+            <div className="text-[10.5px] text-[#8E98A8]">本月总课时</div>
+          </div>
+          <div>
+            <div className="text-[15px] font-bold text-[#3B5BDB]">¥{formatMoney(monthIncome)}</div>
+            <div className="text-[10.5px] text-[#8E98A8]">本月总收入</div>
+          </div>
+          <div>
+            {monthUnpaid > 0 ? (
+              <>
+                <div className="text-[15px] font-bold text-[#B57614]">
+                  ¥{formatMoney(monthUnpaid)}
+                </div>
+                <div className="text-[10.5px] text-[#B57614]">待结算</div>
+              </>
+            ) : (
+              <>
+                <div className="text-[15px] font-bold text-[#2B7A54]">已结清</div>
+                <div className="text-[10.5px] text-[#8E98A8]">已收 ¥{formatMoney(monthPaid)}</div>
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 近期备课提示（按今天/明天课表自动置顶） ==================== */}
       {prepReminders.length > 0 && (
-        <section className="card-surface mb-5 border-[#DCE4FA] bg-gradient-to-b from-[#F8FAFF] to-white">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="rounded-md bg-[#EDF2FF] px-2 py-0.5 text-xs font-semibold text-[#3B5BDB]">
+        <section className="card-surface mb-4 border-[#DCE4FA] bg-gradient-to-b from-[#F8FAFF] to-white">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1 rounded-md bg-[#EDF2FF] px-2 py-0.5 text-xs font-semibold text-[#3B5BDB]">
+              <CalendarClock className="h-3.5 w-3.5" />
               近期备课提示
             </span>
-            <span className="text-[11px] text-[#8E98A8]">点击直达对应科目档案</span>
+            <span className="text-[11px] text-[#8E98A8]">按今天/明天课表置顶</span>
           </div>
 
           <div className="divide-y divide-[#EAEEF3]">
@@ -318,21 +460,31 @@ export default function HomePage() {
                 href={`/student/?id=${encodeURIComponent(item._id)}`}
                 className="block py-2.5 first:pt-0 last:pb-0"
               >
-                <div className="mb-1 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-semibold text-[#1F2937]">{item.name}</span>
                     <span
                       className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${getSubjectBadgeStyle(item.subject)}`}
                     >
                       {item.subject}
                     </span>
-                    <span className="text-[11px] text-[#8E98A8]">
-                      {item.grade} · 第 {item.total_lessons + 1} 课
-                    </span>
+                    {item.nextClass.hasSchedule && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                          item.nextClass.badgeType === 'today'
+                            ? 'bg-[#3B5BDB] text-white'
+                            : item.nextClass.badgeType === 'tomorrow'
+                              ? 'bg-[#FEF3E6] text-[#B45309]'
+                              : 'bg-[#F0F2F5] text-[#5B6472]'
+                        }`}
+                      >
+                        {item.nextClass.label}
+                      </span>
+                    )}
                   </div>
                   {item.weakCount > 0 && (
-                    <span className="rounded-full bg-[#FDF2F2] px-2 py-0.5 text-[11px] font-medium text-[#C94A4A]">
-                      {item.weakCount} 项薄弱
+                    <span className="shrink-0 rounded-full bg-[#FDF2F2] px-2 py-0.5 text-[10.5px] font-medium text-[#C94A4A]">
+                      {item.weakCount} 薄弱
                     </span>
                   )}
                 </div>
@@ -341,17 +493,13 @@ export default function HomePage() {
                   {item.next_lesson_brief.warmup_review[0] ||
                     item.next_lesson_brief.new_topic_suggestion}
                 </p>
-                {item.next_lesson_brief.teaching_reminder && (
-                  <p className="mt-0.5 text-[11.5px] text-[#5B6472]">
-                    贴士：{item.next_lesson_brief.teaching_reminder}
-                  </p>
-                )}
               </Link>
             ))}
           </div>
         </section>
       )}
 
+      {/* ==================== 全部科目档案列表 ==================== */}
       <div className="mb-2.5 flex items-center justify-between">
         <h2 className="text-[13px] font-semibold text-[#5B6472]">
           全部科目档案（{students.length}）
@@ -403,21 +551,25 @@ export default function HomePage() {
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[#8E98A8]">
-                      最近更新：{formatRelativeDate(s.updated_at)}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#8E98A8]">
+                      {s.scheduleSummary ? (
+                        <span className="text-[#3B5BDB]">{s.scheduleSummary}</span>
+                      ) : (
+                        <span>最近更新：{formatRelativeDate(s.updated_at)}</span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
                   {s.weakCount > 0 ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5D0D0] bg-[#FDF2F2] px-2.5 py-1 text-[11px] font-semibold text-[#C94A4A]">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#F5D0D0] bg-[#FDF2F2] px-2 py-0.5 text-[11px] font-semibold text-[#C94A4A]">
                       <span className="h-1.5 w-1.5 rounded-full bg-[#C94A4A]" />
                       {s.weakCount} 薄弱
                     </span>
                   ) : (
-                    <span className="rounded-full bg-[#EEF8F2] px-2.5 py-1 text-[11px] font-medium text-[#2B7A54]">
-                      状态良好
+                    <span className="rounded-full bg-[#EEF8F2] px-2 py-0.5 text-[11px] font-medium text-[#2B7A54]">
+                      良好
                     </span>
                   )}
 
@@ -452,7 +604,9 @@ export default function HomePage() {
                   <div className="text-sm font-bold text-[#3B5BDB]">
                     ¥{formatMoney(s.total_fee)}
                   </div>
-                  <div className="text-[10px] text-[#8E98A8]">累计课时费</div>
+                  <div className="text-[10px] text-[#8E98A8]">
+                    {s.unpaidFee > 0 ? `待结 ¥${formatMoney(s.unpaidFee)}` : '累计课时费'}
+                  </div>
                 </div>
               </div>
 
@@ -496,7 +650,7 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* ==================== 长按卡片弹出的快捷操作抽屉 ==================== */}
+      {/* 长按卡片弹出的快捷操作抽屉 */}
       {actionStudent && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 sm:items-center sm:p-4"
@@ -596,7 +750,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* ==================== 新建学生 / 新增科目弹窗（支持多选学科） ==================== */}
+      {/* 新建学生 / 新增科目弹窗（含多选学科 + 可选固定课表） */}
       {showCreate && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 sm:items-center sm:p-4"
@@ -670,7 +824,7 @@ export default function HomePage() {
                   <label className="text-xs font-semibold text-[#5B6472]">
                     辅导学科（支持多选） <span className="text-[#C94A4A]">*</span>
                   </label>
-                  <span className="text-[11px] text-[#8E98A8]">勾选多科将分别独立建档</span>
+                  <span className="text-[11px] text-[#8E98A8]">多科将分别独立建档</span>
                 </div>
 
                 {existingSubjectsForName.length > 0 && (
@@ -688,7 +842,7 @@ export default function HomePage() {
                         key={sub}
                         type="button"
                         onClick={() => toggleSubjectInForm(sub)}
-                        className={`rounded-full px-3 py-1 text-xs transition ${
+                        className={`rounded-full px-3 py-1 text-xs ${
                           selected
                             ? 'border border-[#C7D4FA] bg-[#EDF2FF] font-semibold text-[#3B5BDB]'
                             : alreadyHas
@@ -754,6 +908,54 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {/* 固定上课时间（选填，用于首页今天/明天置顶提醒） */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#5B6472]">
+                    固定上课时间（选填）
+                  </label>
+                  <span className="text-[11px] text-[#8E98A8]">档案页可加多个时段</span>
+                </div>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, scheduleWeekday: 0 }))}
+                    className={`rounded-full px-2.5 py-1 text-xs ${
+                      form.scheduleWeekday === 0
+                        ? 'border border-[#C7D4FA] bg-[#EDF2FF] font-semibold text-[#3B5BDB]'
+                        : 'bg-[#F3F5F8] text-[#5B6472]'
+                    }`}
+                  >
+                    暂不设
+                  </button>
+                  {WEEKDAY_OPTIONS.map((w) => (
+                    <button
+                      key={w.value}
+                      type="button"
+                      onClick={() => setForm((f) => ({ ...f, scheduleWeekday: w.value }))}
+                      className={`rounded-full px-2.5 py-1 text-xs ${
+                        form.scheduleWeekday === w.value
+                          ? 'border border-[#C7D4FA] bg-[#EDF2FF] font-semibold text-[#3B5BDB]'
+                          : 'bg-[#F3F5F8] text-[#5B6472]'
+                      }`}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
+                {form.scheduleWeekday > 0 && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-[#5B6472]">上课时间：</span>
+                    <input
+                      type="time"
+                      value={form.scheduleTime}
+                      onChange={(e) => setForm((f) => ({ ...f, scheduleTime: e.target.value }))}
+                      className="h-9 rounded-xl border border-[#EAEEF3] bg-[#F6F7F9] px-3 text-xs outline-none focus:border-[#3B5BDB] focus:bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#5B6472]">
                   初始备注（选填）
@@ -793,6 +995,17 @@ export default function HomePage() {
             </div>
           </form>
         </div>
+      )}
+
+      {showBillingModal && (
+        <MonthlyBillingModal
+          monthKey={selectedMonth}
+          onChangeMonth={setSelectedMonth}
+          students={students}
+          logs={logs}
+          onDataChanged={refreshData}
+          onClose={() => setShowBillingModal(false)}
+        />
       )}
 
       {showSettings && (

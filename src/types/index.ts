@@ -33,6 +33,15 @@ export interface TeachingPlan {
   tutor_instructions: string;
 }
 
+export type PaymentStatus = 'paid' | 'unpaid';
+
+export interface WeeklyScheduleSlot {
+  /** 1=周一, 2=周二, ..., 7=周日 */
+  weekday: number;
+  /** 24小时制上课时间，如 "19:00" */
+  time: string;
+}
+
 export interface Student {
   _id: string;
   name: string;
@@ -43,6 +52,8 @@ export interface Student {
   hourly_rate: number;
   default_lesson_hours: number;
   total_fee: number;
+  /** 固定每周上课时间表（支持一周多节） */
+  weekly_schedule?: WeeklyScheduleSlot[];
   updated_at: string;
   knowledge_nodes: KnowledgeNode[];
   learning_profile: LearningProfile;
@@ -56,6 +67,7 @@ export interface CreateStudentInput {
   subject: string;
   hourly_rate: number;
   default_lesson_hours?: number;
+  weekly_schedule?: WeeklyScheduleSlot[];
   initial_note?: string;
 }
 
@@ -115,6 +127,9 @@ export interface LessonLog {
   lesson_hours: number;
   hourly_rate_snapshot: number;
   lesson_fee: number;
+  /** 本次课结算状态：paid=已收款 | unpaid=待结算 */
+  payment_status?: PaymentStatus;
+  paid_at?: string;
   lesson_date: string;
   created_at: string;
   quick_tags: string[];

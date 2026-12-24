@@ -171,6 +171,7 @@ export function applyDiffToStudent(
     lesson_hours: effectiveHours,
     hourly_rate_snapshot: effectiveRate,
     lesson_fee: lessonFee,
+    payment_status: 'unpaid',
     lesson_date: formatDateYYYYMMDD(nowIso),
     created_at: nowIso,
     quick_tags: [...quickTags],

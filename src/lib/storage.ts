@@ -4,8 +4,10 @@ import {
   KnowledgeStatus,
   LessonDiffPreview,
   LessonLog,
+  PaymentStatus,
   Student,
   TeachingPlan,
+  WeeklyScheduleSlot,
 } from '@/types';
 import { applyDiffToStudent } from './diff';
 import { generateId, roundDecimal } from './format';
@@ -101,6 +103,7 @@ export function createStudent(input: CreateStudentInput): Student {
       2
     ),
     total_fee: 0,
+    weekly_schedule: input.weekly_schedule ? [...input.weekly_schedule] : [],
     updated_at: nowIso,
     knowledge_nodes: [],
     learning_profile: {
@@ -134,6 +137,7 @@ export function createStudentsForSubjects(input: {
   subjects: string[];
   hourly_rate: number;
   default_lesson_hours?: number;
+  weekly_schedule?: WeeklyScheduleSlot[];
   initial_note?: string;
 }): Student[] {
   const cleanSubjects = Array.from(
@@ -148,11 +152,87 @@ export function createStudentsForSubjects(input: {
       subject: cleanSubjects[i],
       hourly_rate: input.hourly_rate,
       default_lesson_hours: input.default_lesson_hours,
+      weekly_schedule: input.weekly_schedule,
       initial_note: input.initial_note,
     });
     created.unshift(stu);
   }
   return created;
+}
+
+/**
+ * 更新学生的固定每周课表
+ */
+export function updateStudentSchedule(
+  studentId: string,
+  slots: WeeklyScheduleSlot[]
+): Student | null {
+  const list = getStudents();
+  const idx = list.findIndex((s) => s._id === studentId);
+  if (idx === -1) return null;
+
+  const cleaned = slots
+    .filter((s) => s.weekday >= 1 && s.weekday <= 7 && /^\d{1,2}:\d{2}$/.test(s.time))
+    .sort((a, b) => a.weekday - b.weekday || a.time.localeCompare(b.time));
+
+  list[idx] = {
+    ...list[idx],
+    weekly_schedule: cleaned,
+    updated_at: new Date().toISOString(),
+  };
+  saveStudents(list);
+  return list[idx];
+}
+
+/**
+ * 切换单次课的收款状态（已收款 <-> 待结算）
+ */
+export function toggleLessonPaymentStatus(logId: string): LessonLog | null {
+  const logs = getLessonLogs();
+  const idx = logs.findIndex((l) => l._id === logId);
+  if (idx === -1) return null;
+
+  const current: PaymentStatus = logs[idx].payment_status === 'paid' ? 'paid' : 'unpaid';
+  const next: PaymentStatus = current === 'paid' ? 'unpaid' : 'paid';
+  logs[idx] = {
+    ...logs[idx],
+    payment_status: next,
+    paid_at: next === 'paid' ? new Date().toISOString() : undefined,
+  };
+  saveLessonLogs(logs);
+  return logs[idx];
+}
+
+/**
+ * 批量将某月或某学生的待结算课次一键标为已收款
+ */
+export function markLessonsPaidBatch(filter: {
+  monthPrefix?: string; // YYYY-MM
+  studentId?: string;
+}): number {
+  const logs = getLessonLogs();
+  const nowIso = new Date().toISOString();
+  let count = 0;
+
+  const updated = logs.map((l) => {
+    const matchMonth = !filter.monthPrefix || (l.lesson_date || '').startsWith(filter.monthPrefix);
+    const matchStudent = !filter.studentId || l.student_id === filter.studentId;
+    const isUnpaid = l.payment_status !== 'paid';
+    if (matchMonth && matchStudent && isUnpaid) {
+      count += 1;
+      return {
+        ...l,
+        payment_status: 'paid' as PaymentStatus,
+        paid_at: nowIso,
+      };
+    }
+    return l;
+  });
+
+  if (count > 0) {
+    saveLessonLogs(updated);
+  }
+  return count;
 }
 
 /**

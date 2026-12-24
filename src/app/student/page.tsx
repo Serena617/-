@@ -3,25 +3,38 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Plus, Trash2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ParentReportModal } from '@/components/ParentReportModal';
 import {
   formatMoney,
   formatRelativeDate,
   generateId,
   getSubjectBadgeStyle,
+  roundDecimal,
   STATUS_META,
   SUBJECT_OPTIONS,
   UNIT_STATUS_META,
 } from '@/lib/format';
+import { formatScheduleSummary, WEEKDAY_OPTIONS } from '@/lib/schedule';
 import {
   createStudent,
   deleteStudent,
   getLessonLogsByStudent,
   getStudentById,
   getStudents,
+  markLessonsPaidBatch,
+  toggleLessonPaymentStatus,
   updateKnowledgeNode,
   updateStudentBilling,
+  updateStudentSchedule,
   updateTeachingPlan,
 } from '@/lib/storage';
 import {
@@ -32,6 +45,7 @@ import {
   Student,
   TeachingPlan,
   UnitStatus,
+  WeeklyScheduleSlot,
 } from '@/types';
 
 function StudentDetailInner() {
@@ -64,6 +78,9 @@ function StudentDetailInner() {
   const [showQuickAddSubject, setShowQuickAddSubject] = useState(false);
   const [newSubjectName, setNewSubjectName] = useState('');
   const [newSubjectRate, setNewSubjectRate] = useState('120');
+
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [scheduleDraft, setScheduleDraft] = useState<WeeklyScheduleSlot[]>([]);
 
   const [previewLog, setPreviewLog] = useState<LessonLog | null>(null);
   const [toast, setToast] = useState('');
@@ -112,6 +129,12 @@ function StudentDetailInner() {
   const weakNodes = student.knowledge_nodes.filter((n) => n.status === 'weak');
   const consolidatingNodes = student.knowledge_nodes.filter((n) => n.status === 'consolidating');
   const masteredNodes = student.knowledge_nodes.filter((n) => n.status === 'mastered');
+  const scheduleSummary = formatScheduleSummary(student.weekly_schedule);
+  const unpaidLogs = logs.filter((l) => l.payment_status !== 'paid');
+  const unpaidTotal = roundDecimal(
+    unpaidLogs.reduce((acc, l) => acc + (l.lesson_fee || 0), 0),
+    2
+  );
 
   const handleOpenNode = (node: KnowledgeNode) => {
     setEditingNode(node);
@@ -141,6 +164,38 @@ function StudentDetailInner() {
     setShowBilling(false);
     loadData();
     showToast('单价设置已保存');
+  };
+
+  const handleOpenSchedule = () => {
+    setScheduleDraft((student.weekly_schedule || []).map((s) => ({ ...s })));
+    setShowScheduleModal(true);
+  };
+
+  const handleAddScheduleSlot = () => {
+    setScheduleDraft((prev) => [...prev, { weekday: 6, time: '14:00' }]);
+  };
+
+  const handleSaveSchedule = () => {
+    updateStudentSchedule(student._id, scheduleDraft);
+    setShowScheduleModal(false);
+    loadData();
+    showToast('每周固定课表已更新');
+  };
+
+  const handleTogglePayment = (logId: string) => {
+    const updated = toggleLessonPaymentStatus(logId);
+    loadData();
+    if (updated) {
+      showToast(updated.payment_status === 'paid' ? '已标记为已收款' : '已改为待结算');
+    }
+  };
+
+  const handleSettleStudentAll = () => {
+    const count = markLessonsPaidBatch({ studentId: student._id });
+    if (count > 0) {
+      loadData();
+      showToast(`已将该生 ${count} 笔待结算全部标为已收款`);
+    }
   };
 
   const handleCycleUnitStatus = (unitId: string) => {
@@ -349,9 +404,26 @@ function StudentDetailInner() {
             <div className="text-[13px] font-bold text-[#3B5BDB]">
               ¥{formatMoney(student.total_fee)}
             </div>
-            <div className="text-[10px] text-[#8E98A8]">累计总课时费</div>
+            <div className="text-[10px] text-[#8E98A8]">
+              {unpaidTotal > 0 ? `待结 ¥${formatMoney(unpaidTotal)}` : '累计总课时费'}
+            </div>
           </div>
         </div>
+
+        {/* 固定上课时间表快捷条 */}
+        <button
+          type="button"
+          onClick={handleOpenSchedule}
+          className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-[#EAEEF3] bg-[#F8FAFF] px-3 py-2 text-left text-xs"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[#5B6472]">
+            <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#3B5BDB]" />
+            <span className="truncate">
+              {scheduleSummary ? `固定课表：${scheduleSummary}` : '未设置固定课表（设置后首页按今天/明天置顶）'}
+            </span>
+          </span>
+          <span className="ml-2 shrink-0 font-semibold text-[#3B5BDB]">设置</span>
+        </button>
 
         <Link
           href={`/add-lesson/?id=${encodeURIComponent(student._id)}`}
@@ -589,6 +661,21 @@ function StudentDetailInner() {
             </div>
           ) : (
             <div className="space-y-3">
+              {unpaidLogs.length > 0 && (
+                <div className="flex items-center justify-between rounded-2xl border border-[#F5E1B0] bg-[#FEF9EC] px-3.5 py-2.5">
+                  <div className="text-xs text-[#B57614]">
+                    待结算 <b>{unpaidLogs.length}</b> 节课，共 <b>¥{formatMoney(unpaidTotal)}</b>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSettleStudentAll}
+                    className="rounded-full bg-[#2B7A54] px-3 py-1 text-[11px] font-semibold text-white"
+                  >
+                    全部标为已收款
+                  </button>
+                </div>
+              )}
+
               {logs.map((log, idx) => (
                 <div key={log._id} className="flex gap-2.5">
                   <div className="flex w-3 shrink-0 flex-col items-center pt-3.5">
@@ -604,9 +691,32 @@ function StudentDetailInner() {
                         </span>
                         <span className="text-[11px] text-[#8E98A8]">{log.lesson_date}</span>
                       </div>
-                      <span className="rounded-full bg-[#EDF2FF] px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB]">
-                        {log.lesson_hours} 课时 · ¥{log.lesson_fee}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-[#EDF2FF] px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB]">
+                          {log.lesson_hours}课时·¥{log.lesson_fee}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePayment(log._id)}
+                          className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                            log.payment_status === 'paid'
+                              ? 'border-[#C8E7D5] bg-[#EEF8F2] text-[#2B7A54]'
+                              : 'border-[#F5E1B0] bg-[#FEF9EC] text-[#B57614]'
+                          }`}
+                        >
+                          {log.payment_status === 'paid' ? (
+                            <>
+                              <CheckCircle2 className="h-3 w-3" />
+                              已收款
+                            </>
+                          ) : (
+                            <>
+                              <Clock className="h-3 w-3" />
+                              待结算
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
 
                     {log.quick_tags.length > 0 && (
@@ -1053,6 +1163,114 @@ function StudentDetailInner() {
                 className="h-11 flex-[2] rounded-xl bg-[#3B5BDB] text-sm font-semibold text-white"
               >
                 创建新科目档案
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 弹窗：设置每周固定课表 */}
+      {showScheduleModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 sm:items-center sm:p-4"
+          onClick={() => setShowScheduleModal(false)}
+        >
+          <div
+            className="safe-pb flex max-h-[85vh] w-full max-w-[440px] flex-col rounded-t-[24px] bg-white p-5 sm:rounded-[24px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className="text-[15px] font-bold">设置每周固定课表</h3>
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(false)}
+                className="rounded-full p-1 text-[#8E98A8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-[#8E98A8]">
+              设置后，首页「近期备课提示」会自动按今天、明天要上课的学生置顶排序。
+            </p>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+              {scheduleDraft.length === 0 ? (
+                <div className="rounded-xl bg-[#F8F9FB] py-6 text-center text-xs text-[#8E98A8]">
+                  暂未添加固定上课时间，点击下方「+ 添加上课时间」
+                </div>
+              ) : (
+                scheduleDraft.map((slot, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2 rounded-xl border border-[#EAEEF3] bg-[#F8F9FB] p-2.5"
+                  >
+                    <select
+                      value={slot.weekday}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setScheduleDraft((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, weekday: val } : item))
+                        );
+                      }}
+                      className="h-9 rounded-lg border border-[#EAEEF3] bg-white px-2 text-xs font-medium text-[#1F2937] outline-none"
+                    >
+                      {WEEKDAY_OPTIONS.map((w) => (
+                        <option key={w.value} value={w.value}>
+                          每{w.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <input
+                      type="time"
+                      value={slot.time}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setScheduleDraft((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, time: val } : item))
+                        );
+                      }}
+                      className="h-9 flex-1 rounded-lg border border-[#EAEEF3] bg-white px-2.5 text-xs outline-none focus:border-[#3B5BDB]"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setScheduleDraft((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="p-1.5 text-[#C94A4A]"
+                      aria-label="删除时段"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+
+              <button
+                type="button"
+                onClick={handleAddScheduleSlot}
+                className="flex h-9 w-full items-center justify-center gap-1 rounded-xl border border-dashed border-[#BAC8FF] bg-[#F8FAFF] text-xs font-semibold text-[#3B5BDB]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                添加上课时间
+              </button>
+            </div>
+
+            <div className="mt-4 flex gap-2.5 border-t border-[#EAEEF3] pt-3">
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(false)}
+                className="h-11 flex-1 rounded-xl bg-[#F0F2F5] text-sm font-medium"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveSchedule}
+                className="h-11 flex-[2] rounded-xl bg-[#3B5BDB] text-sm font-semibold text-white"
+              >
+                保存课表
               </button>
             </div>
           </div>

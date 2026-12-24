@@ -11,6 +11,10 @@ export const INITIAL_MOCK_STUDENTS: Student[] = [
     hourly_rate: 120,
     default_lesson_hours: 2,
     total_fee: 1200,
+    weekly_schedule: [
+      { weekday: 4, time: '19:00' },
+      { weekday: 6, time: '14:30' },
+    ],
     updated_at: '2026-12-20T10:00:00.000Z',
     knowledge_nodes: [
       {
@@ -84,6 +88,10 @@ export const INITIAL_MOCK_STUDENTS: Student[] = [
     hourly_rate: 150,
     default_lesson_hours: 2,
     total_fee: 2400,
+    weekly_schedule: [
+      { weekday: 5, time: '18:30' },
+      { weekday: 7, time: '10:00' },
+    ],
     updated_at: '2026-12-21T13:30:00.000Z',
     knowledge_nodes: [
       {
@@ -157,6 +165,7 @@ export const INITIAL_MOCK_LESSON_LOGS: LessonLog[] = [
     lesson_hours: 2,
     hourly_rate_snapshot: 120,
     lesson_fee: 240,
+    payment_status: 'unpaid',
     lesson_date: '2026-12-20',
     created_at: '2026-12-20T10:00:00.000Z',
     quick_tags: ['思路清晰', '粗心失误'],
@@ -203,6 +212,8 @@ export const INITIAL_MOCK_LESSON_LOGS: LessonLog[] = [
     lesson_hours: 2,
     hourly_rate_snapshot: 120,
     lesson_fee: 240,
+    payment_status: 'paid',
+    paid_at: '2026-12-13T12:00:00.000Z',
     lesson_date: '2026-12-13',
     created_at: '2026-12-13T10:00:00.000Z',
     quick_tags: ['状态极佳'],
@@ -244,6 +255,7 @@ export const INITIAL_MOCK_LESSON_LOGS: LessonLog[] = [
     lesson_hours: 2,
     hourly_rate_snapshot: 150,
     lesson_fee: 300,
+    payment_status: 'unpaid',
     lesson_date: '2026-12-21',
     created_at: '2026-12-21T13:30:00.000Z',
     quick_tags: ['状态极佳', '主动提问'],
