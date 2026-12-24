@@ -1,0 +1,21 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+.DS_Store
+*.log
+
+# Android 构建缓存与本地路径配置
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+
+# 安全保护：严禁将私钥和本地导出安装包提交到 Git 仓库
+signing/
+*.jks
+*.keystore
+keystore.properties
+release/
