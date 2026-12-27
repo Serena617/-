@@ -4,6 +4,7 @@ import {
   KnowledgeStatus,
   LessonDiffPreview,
   LessonLog,
+  NextLessonBrief,
   PaymentStatus,
   Student,
   TeachingPlan,
@@ -298,6 +299,32 @@ export function updateTeachingPlan(studentId: string, plan: TeachingPlan): Stude
           target_lessons: (u.target_lessons || '').trim(),
         })),
       tutor_instructions: plan.tutor_instructions.trim(),
+    },
+    updated_at: new Date().toISOString(),
+  };
+  saveStudents(list);
+  return list[idx];
+}
+
+/**
+ * 手动修改学生的下节课备课简报（热身复习、新课推进建议、教学贴士）
+ */
+export function updateNextLessonBrief(
+  studentId: string,
+  brief: NextLessonBrief
+): Student | null {
+  const list = getStudents();
+  const idx = list.findIndex((s) => s._id === studentId);
+  if (idx === -1) return null;
+
+  list[idx] = {
+    ...list[idx],
+    next_lesson_brief: {
+      warmup_review: (brief.warmup_review || [])
+        .map((item) => item.trim())
+        .filter(Boolean),
+      new_topic_suggestion: (brief.new_topic_suggestion || '').trim(),
+      teaching_reminder: (brief.teaching_reminder || '').trim(),
     },
     updated_at: new Date().toISOString(),
   };

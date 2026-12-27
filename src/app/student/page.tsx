@@ -33,6 +33,7 @@ import {
   markLessonsPaidBatch,
   toggleLessonPaymentStatus,
   updateKnowledgeNode,
+  updateNextLessonBrief,
   updateStudentBilling,
   updateStudentSchedule,
   updateTeachingPlan,
@@ -81,6 +82,11 @@ function StudentDetailInner() {
 
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<WeeklyScheduleSlot[]>([]);
+
+  const [showBriefModal, setShowBriefModal] = useState(false);
+  const [briefWarmupText, setBriefWarmupText] = useState('');
+  const [briefNewTopic, setBriefNewTopic] = useState('');
+  const [briefReminder, setBriefReminder] = useState('');
 
   const [previewLog, setPreviewLog] = useState<LessonLog | null>(null);
   const [toast, setToast] = useState('');
@@ -180,6 +186,28 @@ function StudentDetailInner() {
     setShowScheduleModal(false);
     loadData();
     showToast('每周固定课表已更新');
+  };
+
+  const handleOpenBriefModal = () => {
+    setBriefWarmupText((student.next_lesson_brief?.warmup_review || []).join('\n'));
+    setBriefNewTopic(student.next_lesson_brief?.new_topic_suggestion || '');
+    setBriefReminder(student.next_lesson_brief?.teaching_reminder || '');
+    setShowBriefModal(true);
+  };
+
+  const handleSaveBrief = () => {
+    const warmupList = briefWarmupText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    updateNextLessonBrief(student._id, {
+      warmup_review: warmupList,
+      new_topic_suggestion: briefNewTopic,
+      teaching_reminder: briefReminder,
+    });
+    setShowBriefModal(false);
+    loadData();
+    showToast('下节课备课简报已更新');
   };
 
   const handleTogglePayment = (logId: string) => {
@@ -462,14 +490,21 @@ function StudentDetailInner() {
       {activeTab === 'archive' ? (
         <div className="space-y-3.5">
           <section className="card-surface border-[#D9E2FA] bg-gradient-to-b from-[#F8FAFF] to-white">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-[#3B5BDB]" />
                 <h2 className="text-[15px] font-bold text-[#1F2937]">下节课备课简报</h2>
+                <span className="rounded-full bg-[#EDF2FF] px-2 py-0.5 text-[10.5px] font-medium text-[#3B5BDB]">
+                  第 {student.total_lessons + 1} 课
+                </span>
               </div>
-              <span className="rounded-full bg-[#EDF2FF] px-2.5 py-0.5 text-[11px] font-medium text-[#3B5BDB]">
-                第 {student.total_lessons + 1} 课 · 自动更新
-              </span>
+              <button
+                type="button"
+                onClick={handleOpenBriefModal}
+                className="shrink-0 text-xs font-semibold text-[#3B5BDB]"
+              >
+                编辑简报
+              </button>
             </div>
 
             <div className="space-y-3">
@@ -1163,6 +1198,91 @@ function StudentDetailInner() {
                 className="h-11 flex-[2] rounded-xl bg-[#3B5BDB] text-sm font-semibold text-white"
               >
                 创建新科目档案
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 弹窗：手动编辑下节课备课简报 */}
+      {showBriefModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 sm:items-center sm:p-4"
+          onClick={() => setShowBriefModal(false)}
+        >
+          <div
+            className="safe-pb flex max-h-[88vh] w-full max-w-[440px] flex-col rounded-t-[24px] bg-white p-5 sm:rounded-[24px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className="text-[15px] font-bold">编辑下节课备课简报</h3>
+              <button
+                type="button"
+                onClick={() => setShowBriefModal(false)}
+                className="rounded-full p-1 text-[#8E98A8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-[#8E98A8]">
+              你可以在 AI 建议的基础上随时补充或改写，保存后会同步更新到首页「近期备课提示」。
+            </p>
+
+            <div className="flex-1 space-y-3.5 overflow-y-auto pr-0.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#5B6472]">
+                  热身复习（每行一条）
+                </label>
+                <textarea
+                  rows={4}
+                  value={briefWarmupText}
+                  onChange={(e) => setBriefWarmupText(e.target.value)}
+                  placeholder="每行写一条课前热身安排，例如：\n抽查 2 道配方法移项变号错题\n听写上周 10 个核心高频词"
+                  className="w-full rounded-xl border border-[#EAEEF3] bg-[#F6F7F9] p-2.5 text-xs leading-relaxed outline-none focus:border-[#3B5BDB] focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#5B6472]">
+                  新课推进建议
+                </label>
+                <textarea
+                  rows={3}
+                  value={briefNewTopic}
+                  onChange={(e) => setBriefNewTopic(e.target.value)}
+                  placeholder="例如：推进判别式与求根公式，重点讲含参讨论"
+                  className="w-full rounded-xl border border-[#EAEEF3] bg-[#F6F7F9] p-2.5 text-xs leading-relaxed outline-none focus:border-[#3B5BDB] focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#5B6472]">
+                  教学贴士 / 课前提醒
+                </label>
+                <textarea
+                  rows={3}
+                  value={briefReminder}
+                  onChange={(e) => setBriefReminder(e.target.value)}
+                  placeholder="例如：把难点放在前 40 分钟讲完，记得检查学校月考卷"
+                  className="w-full rounded-xl border border-[#EAEEF3] bg-[#F6F7F9] p-2.5 text-xs leading-relaxed outline-none focus:border-[#3B5BDB] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 flex gap-2.5 border-t border-[#EAEEF3] pt-3">
+              <button
+                type="button"
+                onClick={() => setShowBriefModal(false)}
+                className="h-11 flex-1 rounded-xl bg-[#F0F2F5] text-sm font-medium"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveBrief}
+                className="h-11 flex-[2] rounded-xl bg-[#3B5BDB] text-sm font-semibold text-white"
+              >
+                保存简报
               </button>
             </div>
           </div>
