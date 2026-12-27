@@ -3,7 +3,7 @@ import { AndroidBackHandler } from '@/components/AndroidBackHandler';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: '学情档案 · 1对1家教助教',
+  title: '家教搭档 · 1对1学情档案',
   description: '面向大学生家教的状态驱动型学生学情档案与课后智能整理工具',
 };
 

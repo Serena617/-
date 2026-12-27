@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.tutorarchive.app',
-  appName: '学情档案',
+  appName: '家教搭档',
   webDir: 'out',
   android: {
     allowMixedContent: true,

@@ -348,7 +348,7 @@ export default function HomePage() {
       {/* 顶部标题栏 + 清晰醒目的「设置」按钮 */}
       <header className="mb-3.5 flex items-center justify-between gap-2">
         <div>
-          <h1 className="text-[20px] font-bold tracking-tight text-[#1F2937]">学情档案</h1>
+          <h1 className="text-[20px] font-bold tracking-tight text-[#1F2937]">家教搭档</h1>
           <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[#5B6472]">
             <span>{students.length} 份档案</span>
             <span>·</span>
